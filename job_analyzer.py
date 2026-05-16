@@ -79,39 +79,44 @@ def get_db_connection(db_secret: dict):
 def fetch_unanalyzed_jobs(conn, limit: int) -> list[dict]:
     with conn.cursor() as cursor:
         cursor.execute(
-            """SELECT j.id, j.title, j.company, j.location, j.description,
-                      j.salary_min, j.salary_max, j.contract_time, j.search_query
-               FROM jobs j
-               LEFT JOIN job_analyses ja ON ja.job_id = j.id
-               WHERE ja.id IS NULL
-               ORDER BY j.posted_at DESC
+            """SELECT id, title, company, location, description,
+                      salary_min, salary_max, contract_time, search_query
+               FROM jobs
+               WHERE status = 'pending'
+               ORDER BY posted_at DESC
                LIMIT %s""",
             (limit,),
         )
         return cursor.fetchall()
 
 
-def insert_analysis(conn, job_id: int, result: dict, model: str):
+def save_analysis(conn, job_id: int, result: dict):
     with conn.cursor() as cursor:
         cursor.execute(
-            """INSERT INTO job_analyses
-                   (job_id, match_score, match_reasons, gap_analysis, application_advice, model)
-               VALUES (%s, %s, %s, %s, %s, %s)
-               ON DUPLICATE KEY UPDATE
-                   match_score        = VALUES(match_score),
-                   match_reasons      = VALUES(match_reasons),
-                   gap_analysis       = VALUES(gap_analysis),
-                   application_advice = VALUES(application_advice),
-                   model              = VALUES(model),
-                   analyzed_at        = NOW()""",
+            """UPDATE jobs
+               SET match_score        = %s,
+                   match_reason       = %s,
+                   gap_analysis       = %s,
+                   application_advice = %s,
+                   status             = 'analyzed',
+                   analyzed_at        = NOW()
+               WHERE id = %s""",
             (
-                job_id,
                 result["match_score"],
                 result["match_reasons"],
                 result["gap_analysis"],
                 result["application_advice"],
-                model,
+                job_id,
             ),
+        )
+    conn.commit()
+
+
+def mark_job_error(conn, job_id: int, error: str):
+    with conn.cursor() as cursor:
+        cursor.execute(
+            "UPDATE jobs SET status = 'error', error_msg = %s WHERE id = %s",
+            (error[:512], job_id),
         )
     conn.commit()
 
@@ -234,7 +239,7 @@ def lambda_handler(event, context):
         for job in jobs:
             try:
                 result = analyze_job(claude, resume_text, job)
-                insert_analysis(conn, job["id"], result, CLAUDE_MODEL)
+                save_analysis(conn, job["id"], result)
                 total_analyzed += 1
                 logger.info(
                     "Analyzed job %d (%s @ %s): score=%d",
@@ -242,6 +247,7 @@ def lambda_handler(event, context):
                 )
             except Exception as e:
                 logger.error("Failed to analyze job %d: %s", job["id"], e)
+                mark_job_error(conn, job["id"], str(e))
                 continue
 
         log_run_finish(conn, run_id, len(jobs), total_analyzed)
