@@ -1,22 +1,28 @@
 #!/bin/bash
-# deploy_analyzer.sh - Package and deploy job_analyzer to AWS Lambda
-# Usage: ./deploy_analyzer.sh <lambda-function-name>
-# Example: ./deploy_analyzer.sh job_analyzer
+# deploy.sh - Package and deploy job_analyzer to AWS Lambda
+# Usage: ./deploy.sh <lambda-function-name>
+# Example: ./deploy.sh JobAnalyzer
 
 set -e
 
-FUNCTION_NAME=${1:-job_analyzer}
-PACKAGE_DIR="package_analyzer"
+FUNCTION_NAME=${1:-JobAnalyzer}
+PACKAGE_DIR="package"
 ZIP_FILE="job_analyzer.zip"
 
 echo "==> Cleaning up previous build..."
 rm -rf $PACKAGE_DIR $ZIP_FILE
 
 echo "==> Installing dependencies..."
-pip install anthropic pymysql cryptography python-docx --target $PACKAGE_DIR --quiet
+python3 -m pip install pymysql requests cryptography python-docx \
+    --target $PACKAGE_DIR \
+    --platform manylinux2014_x86_64 \
+    --implementation cp \
+    --python-version 3.13 \
+    --only-binary=:all: \
+    --quiet
 
 echo "==> Copying Lambda function..."
-cp job_analyzer.py $PACKAGE_DIR/
+cp lambda_function.py $PACKAGE_DIR/
 
 echo "==> Creating zip package..."
 cd $PACKAGE_DIR
@@ -31,4 +37,4 @@ aws lambda update-function-code \
     --zip-file fileb://$ZIP_FILE \
     --region ca-central-1
 
-echo "==> Done."
+echo "==> Done."›
